@@ -1,0 +1,6 @@
+{
+  "name": "Electro Fennassa ERP",
+  "description": "ERP V3 pour la gestion de stock multi-dépôts, ventes, achats, crédits, chèques, factures, devis et bénéfices d'électroménager.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
