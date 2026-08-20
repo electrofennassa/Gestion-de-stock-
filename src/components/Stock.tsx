@@ -2,8 +2,7 @@ import React, { useState } from 'react';
 import { Product, ERPData } from '../types';
 import { formatMoney, generateRef, saveData, logMovement } from '../utils/storage';
 import { exportStockToExcel, importProduitsFromFile } from '../utils/excelExport';
-import { getDaikoCatalogProducts } from '../data/daikoCatalog';
-import { Plus, Download, Upload, Search, Edit2, Trash2, ArrowUpDown, X, Save, Sparkles, AlertTriangle } from 'lucide-react';
+import { Plus, Download, Upload, Search, Edit2, Trash2, ArrowUpDown, X, Save, AlertTriangle } from 'lucide-react';
 
 interface StockProps {
   data: ERPData;
@@ -211,44 +210,6 @@ export const Stock: React.FC<StockProps> = ({ data, onDataChange }) => {
     setShowDeleteAllModal(true);
   };
 
-  const handleLoadDaikoCatalog = () => {
-    const daikoProducts = getDaikoCatalogProducts();
-    let addedCount = 0;
-
-    daikoProducts.forEach((p) => {
-      if (!data.categories.includes(p.categorie)) data.categories.push(p.categorie);
-      if (!data.marques.includes(p.marque)) data.marques.push(p.marque);
-
-      const existingIndex = data.produits.findIndex((item) => item.reference === p.reference);
-      if (existingIndex >= 0) {
-        data.produits[existingIndex].qP = 3;
-        data.produits[existingIndex].qM = 3;
-        data.produits[existingIndex].qL = 3;
-        data.produits[existingIndex].prixAchat = p.prixAchat;
-        data.produits[existingIndex].prixVente = p.prixVente;
-        data.produits[existingIndex].description = p.description;
-      } else {
-        data.produits.push(p);
-        addedCount++;
-      }
-    });
-
-    data.categories.sort();
-    data.marques.sort();
-
-    logMovement(
-      data,
-      'Catalogue Daiko',
-      `Import/Rechargement du catalogue complet Daiko.ma (${daikoProducts.length} références avec 3 unités/dépôt)`
-    );
-    saveData(data);
-    onDataChange();
-
-    alert(
-      `✅ Catalogue Daiko.ma chargé avec succès !\n${daikoProducts.length} références configurées avec 3 unités dans chaque dépôt (Magasin, Maison, Lmaleab).`
-    );
-  };
-
   return (
     <div className="space-y-4">
       {/* HEADER CONTROLS */}
@@ -260,19 +221,10 @@ export const Stock: React.FC<StockProps> = ({ data, onDataChange }) => {
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => openModal()}
-            className="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm"
+            className="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Nouveau Produit</span>
-          </button>
-
-          <button
-            onClick={handleLoadDaikoCatalog}
-            className="px-3 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm"
-            title="Charger les produits Daiko.ma avec 3 unités dans chaque dépôt"
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>Catalogue Daiko.ma (3/dépôt)</span>
           </button>
 
           <label className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm">

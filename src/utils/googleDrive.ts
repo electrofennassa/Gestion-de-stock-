@@ -7,6 +7,7 @@ import {
   User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { ERPData } from '../types';
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
@@ -17,7 +18,50 @@ provider.addScope('https://www.googleapis.com/auth/drive.file');
 provider.addScope('https://www.googleapis.com/auth/drive.metadata');
 
 let isSigningIn = false;
-let cachedAccessToken: string | null = null;
+let cachedAccessToken: string | null = localStorage.getItem('google_drive_access_token');
+
+export interface DriveFileItem {
+  id: string;
+  name: string;
+  mimeType: string;
+  createdTime?: string;
+  modifiedTime?: string;
+  size?: string;
+}
+
+export type SyncState = 'idle' | 'syncing' | 'synced' | 'error' | 'disconnected';
+
+export interface SyncStatusInfo {
+  state: SyncState;
+  lastSyncTime: string | null;
+  errorMessage: string | null;
+}
+
+let currentSyncStatus: SyncStatusInfo = {
+  state: cachedAccessToken ? 'idle' : 'disconnected',
+  lastSyncTime: localStorage.getItem('google_drive_last_sync') || null,
+  errorMessage: null,
+};
+
+const syncListeners = new Set<(status: SyncStatusInfo) => void>();
+
+function notifySyncListeners() {
+  syncListeners.forEach((listener) => {
+    try {
+      listener(currentSyncStatus);
+    } catch (e) {
+      console.error('Error in sync listener:', e);
+    }
+  });
+}
+
+export function subscribeToSyncStatus(listener: (status: SyncStatusInfo) => void) {
+  syncListeners.add(listener);
+  listener(currentSyncStatus);
+  return () => {
+    syncListeners.delete(listener);
+  };
+}
 
 export const initAuth = (
   onAuthSuccess?: (user: User, token: string) => void,
@@ -25,14 +69,25 @@ export const initAuth = (
 ) => {
   return onAuthStateChanged(auth, async (user: User | null) => {
     if (user) {
-      if (cachedAccessToken) {
-        if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
-      } else if (!isSigningIn) {
-        cachedAccessToken = null;
+      const token = await getAccessToken();
+      if (token) {
+        currentSyncStatus = {
+          ...currentSyncStatus,
+          state: currentSyncStatus.lastSyncTime ? 'synced' : 'idle',
+          errorMessage: null,
+        };
+        notifySyncListeners();
+        if (onAuthSuccess) onAuthSuccess(user, token);
+      } else {
+        currentSyncStatus = { ...currentSyncStatus, state: 'disconnected' };
+        notifySyncListeners();
         if (onAuthFailure) onAuthFailure();
       }
     } else {
       cachedAccessToken = null;
+      localStorage.removeItem('google_drive_access_token');
+      currentSyncStatus = { ...currentSyncStatus, state: 'disconnected' };
+      notifySyncListeners();
       if (onAuthFailure) onAuthFailure();
     }
   });
@@ -44,13 +99,26 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error('Impossible d\'obtenir le jeton d\'accès Google Drive.');
+      throw new Error("Impossible d'obtenir le jeton d'accès Google Drive.");
     }
 
     cachedAccessToken = credential.accessToken;
+    localStorage.setItem('google_drive_access_token', credential.accessToken);
+    currentSyncStatus = {
+      state: 'idle',
+      lastSyncTime: currentSyncStatus.lastSyncTime,
+      errorMessage: null,
+    };
+    notifySyncListeners();
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (error: any) {
     console.error('Erreur de connexion Google:', error);
+    currentSyncStatus = {
+      state: 'error',
+      lastSyncTime: currentSyncStatus.lastSyncTime,
+      errorMessage: error.message || 'Erreur de connexion Google',
+    };
+    notifySyncListeners();
     throw error;
   } finally {
     isSigningIn = false;
@@ -58,22 +126,27 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
 };
 
 export const getAccessToken = async (): Promise<string | null> => {
-  return cachedAccessToken;
+  if (cachedAccessToken) return cachedAccessToken;
+  const stored = localStorage.getItem('google_drive_access_token');
+  if (stored) {
+    cachedAccessToken = stored;
+    return stored;
+  }
+  return null;
 };
 
 export const logoutDrive = async () => {
   await auth.signOut();
   cachedAccessToken = null;
+  localStorage.removeItem('google_drive_access_token');
+  localStorage.removeItem('google_drive_autosync_file_id');
+  currentSyncStatus = {
+    state: 'disconnected',
+    lastSyncTime: null,
+    errorMessage: null,
+  };
+  notifySyncListeners();
 };
-
-export interface DriveFileItem {
-  id: string;
-  name: string;
-  mimeType: string;
-  createdTime?: string;
-  modifiedTime?: string;
-  size?: string;
-}
 
 /**
  * Upload a file (JSON or PDF) to Google Drive
@@ -85,7 +158,7 @@ export async function uploadToDrive(
 ): Promise<DriveFileItem> {
   const token = await getAccessToken();
   if (!token) {
-    throw new Error('Non connecté à Google Drive. Veuillez vous connecter d\'abord.');
+    throw new Error("Non connecté à Google Drive. Veuillez vous connecter d'abord.");
   }
 
   const metadata = {
@@ -188,4 +261,97 @@ export async function deleteDriveFile(fileId: string): Promise<void> {
   if (!response.ok) {
     throw new Error('Impossible de supprimer le fichier de Google Drive.');
   }
+}
+
+/**
+ * Auto-Sync Engine: Automatically updates or uploads the ERP database to Google Drive on every action
+ */
+let autoSyncDebounceTimer: NodeJS.Timeout | null = null;
+
+export function triggerAutoSyncToDrive(data: ERPData, delayMs: number = 600): void {
+  if (autoSyncDebounceTimer) {
+    clearTimeout(autoSyncDebounceTimer);
+  }
+
+  autoSyncDebounceTimer = setTimeout(async () => {
+    const token = await getAccessToken();
+    if (!token) {
+      currentSyncStatus = {
+        state: 'disconnected',
+        lastSyncTime: currentSyncStatus.lastSyncTime,
+        errorMessage: null,
+      };
+      notifySyncListeners();
+      return;
+    }
+
+    currentSyncStatus = {
+      state: 'syncing',
+      lastSyncTime: currentSyncStatus.lastSyncTime,
+      errorMessage: null,
+    };
+    notifySyncListeners();
+
+    try {
+      const filename = 'electro_fennassa_auto_sync.json';
+      const jsonContent = JSON.stringify(data, null, 2);
+      let fileId = localStorage.getItem('google_drive_autosync_file_id');
+
+      let success = false;
+      if (fileId) {
+        try {
+          const response = await fetch(
+            `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media`,
+            {
+              method: 'PATCH',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+              },
+              body: jsonContent,
+            }
+          );
+          if (response.ok) {
+            success = true;
+          } else {
+            // File might have been deleted on Drive or token issue
+            localStorage.removeItem('google_drive_autosync_file_id');
+          }
+        } catch (patchErr) {
+          console.warn('Patch failed, trying full re-upload:', patchErr);
+          localStorage.removeItem('google_drive_autosync_file_id');
+        }
+      }
+
+      if (!success) {
+        const uploaded = await uploadToDrive(filename, jsonContent, 'application/json');
+        if (uploaded && uploaded.id) {
+          localStorage.setItem('google_drive_autosync_file_id', uploaded.id);
+        }
+      }
+
+      const now = new Date();
+      const timeFormatted = now.toLocaleTimeString('fr-FR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      localStorage.setItem('google_drive_last_sync', timeFormatted);
+
+      currentSyncStatus = {
+        state: 'synced',
+        lastSyncTime: timeFormatted,
+        errorMessage: null,
+      };
+      notifySyncListeners();
+    } catch (err: any) {
+      console.error('Erreur synchronisation automatique Google Drive:', err);
+      currentSyncStatus = {
+        state: 'error',
+        lastSyncTime: currentSyncStatus.lastSyncTime,
+        errorMessage: err.message || 'Erreur lors de la synchronisation automatique',
+      };
+      notifySyncListeners();
+    }
+  }, delayMs);
 }

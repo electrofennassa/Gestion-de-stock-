@@ -4,6 +4,7 @@
 
 import { ERPData } from '../types';
 import { getDefaultData, DATA_VERSION, STORAGE_KEY } from '../data/initialData';
+import { triggerAutoSyncToDrive } from './googleDrive';
 
 export function loadData(): ERPData {
   let savedData = localStorage.getItem(STORAGE_KEY);
@@ -68,6 +69,8 @@ export function loadData(): ERPData {
 export function saveData(data: ERPData): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    // Trigger automatic cloud sync to Google Drive on every action
+    triggerAutoSyncToDrive(data);
   } catch (err) {
     console.error('Failed to save ERP data to localStorage:', err);
   }

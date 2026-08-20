@@ -1,6 +1,7 @@
-import React from 'react';
-import { Menu, Moon, Sun, Bell, User } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Menu, Moon, Sun, Bell, User, Cloud, CloudCheck, RefreshCw, CloudOff } from 'lucide-react';
 import { ViewType } from '../types';
+import { subscribeToSyncStatus, SyncStatusInfo } from '../utils/googleDrive';
 
 interface TopbarProps {
   currentView: ViewType;
@@ -10,6 +11,7 @@ interface TopbarProps {
   alertCount: number;
   onShowAlerts: () => void;
   currentUser: string;
+  onNavigate?: (view: ViewType) => void;
 }
 
 export const Topbar: React.FC<TopbarProps> = ({
@@ -20,7 +22,21 @@ export const Topbar: React.FC<TopbarProps> = ({
   alertCount,
   onShowAlerts,
   currentUser,
+  onNavigate,
 }) => {
+  const [syncStatus, setSyncStatus] = useState<SyncStatusInfo>({
+    state: 'disconnected',
+    lastSyncTime: null,
+    errorMessage: null,
+  });
+
+  useEffect(() => {
+    const unsubscribe = subscribeToSyncStatus((status) => {
+      setSyncStatus(status);
+    });
+    return unsubscribe;
+  }, []);
+
   const titles: Record<ViewType, string> = {
     dashboard: 'Tableau de Bord',
     stock: 'Stock & Produits',
@@ -45,7 +61,7 @@ export const Topbar: React.FC<TopbarProps> = ({
       <div className="flex items-center gap-3">
         <button
           onClick={onToggleSidebar}
-          className="md:hidden p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          className="md:hidden p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           title="Toggle Menu"
         >
           <Menu className="w-5 h-5" />
@@ -55,7 +71,60 @@ export const Topbar: React.FC<TopbarProps> = ({
         </h1>
       </div>
 
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-3 md:gap-4">
+        {/* Real-time Google Drive Auto-Sync Indicator */}
+        <button
+          onClick={() => onNavigate && onNavigate('google-drive')}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition-all cursor-pointer ${
+            syncStatus.state === 'synced'
+              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300'
+              : syncStatus.state === 'syncing'
+              ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800/60 text-blue-700 dark:text-blue-300 animate-pulse'
+              : syncStatus.state === 'error'
+              ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300'
+              : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-100'
+          }`}
+          title={
+            syncStatus.state === 'synced'
+              ? `Synchronisé automatiquement avec Google Drive (${syncStatus.lastSyncTime || 'à l\'instant'})`
+              : syncStatus.state === 'syncing'
+              ? 'Synchronisation automatique en cours sur Google Drive...'
+              : syncStatus.state === 'error'
+              ? `Erreur de synchronisation Google Drive: ${syncStatus.errorMessage}`
+              : 'Google Drive non connecté - Cliquez pour configurer la sauvegarde automatique'
+          }
+        >
+          {syncStatus.state === 'synced' && (
+            <>
+              <Cloud className="w-3.5 h-3.5 text-emerald-500" />
+              <span className="hidden sm:inline">Drive synchronisé</span>
+              {syncStatus.lastSyncTime && (
+                <span className="hidden lg:inline text-[10px] opacity-75 font-mono">
+                  {syncStatus.lastSyncTime}
+                </span>
+              )}
+            </>
+          )}
+          {syncStatus.state === 'syncing' && (
+            <>
+              <RefreshCw className="w-3.5 h-3.5 text-blue-500 animate-spin" />
+              <span className="hidden sm:inline">Sync en cours...</span>
+            </>
+          )}
+          {syncStatus.state === 'error' && (
+            <>
+              <CloudOff className="w-3.5 h-3.5 text-rose-500" />
+              <span className="hidden sm:inline">Sync Erreur</span>
+            </>
+          )}
+          {(syncStatus.state === 'disconnected' || syncStatus.state === 'idle') && (
+            <>
+              <Cloud className="w-3.5 h-3.5 text-slate-400" />
+              <span className="hidden sm:inline">Drive Auto-Sync</span>
+            </>
+          )}
+        </button>
+
         {/* Theme Switcher Toggle Pill */}
         <button
           onClick={onToggleTheme}
@@ -78,7 +147,7 @@ export const Topbar: React.FC<TopbarProps> = ({
 
         <button
           onClick={onShowAlerts}
-          className="relative p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          className="relative p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           title="Alertes Système"
         >
           <Bell className="w-4 h-4" />
@@ -101,3 +170,4 @@ export const Topbar: React.FC<TopbarProps> = ({
     </header>
   );
 };
+

@@ -212,6 +212,7 @@ export default function App() {
           alertCount={alerts.length}
           onShowAlerts={showAlertsPopup}
           currentUser="Nour"
+          onNavigate={(view) => setCurrentView(view)}
         />
 
         <main className="flex-1 overflow-y-auto p-4 md:p-6">
